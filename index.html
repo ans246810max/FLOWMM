@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>家庭負債與現金流分析儀 (AI 加強版)</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 處理瀏覽器內的 JSX 編譯 -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+      /* 自定義滾動條樣式，讓介面更精緻 */
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #f1f1f1; 
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #c1c1c1; 
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #a8a8a8; 
+      }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800">
+    <div id="root"></div>
+
+    <!-- 主程式邏輯 -->
+    <script type="text/babel" data-type="module">
+        // 使用 ESM 模組方式引入 React 與相關套件
+        // 修正：統一使用 React 18.3.1 版本，並在其他套件中強制指定依賴版本，解決 "Two Reacts" 問題
+        import React, { useState, useMemo, useEffect } from 'https://esm.sh/react@18.3.1';
+        import { createRoot } from 'https://esm.sh/react-dom@18.3.1/client';
+        
+        // 引入 Lucide 圖標 (強制使用 react@18.3.1)
+        import { 
+            Plus, Trash2, TrendingUp, TrendingDown, AlertCircle, DollarSign, 
+            PieChart, Info, Save, RotateCcw, CreditCard, Home, Car, 
+            AlertTriangle, Landmark, Banknote, Wallet, Building, ShieldCheck, 
+            HelpCircle, ArrowRight, Percent, Calendar, X, Coins, Calculator, 
+            Edit2, Check, ChevronDown, ChevronUp, Lock, Sparkles, Loader2 
+        } from 'https://esm.sh/lucide-react@0.263.1?deps=react@18.3.1';
+
+        // 引入 Recharts 圖表庫 (強制使用 react@18.3.1 和 react-dom@18.3.1)
+        import { 
+            PieChart as RePieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip, 
+            Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid, ReferenceLine 
+        } from 'https://esm.sh/recharts@2.12.0?deps=react@18.3.1,react-dom@18.3.1';
+
+        // --- 設定 Gemini API Key ---
+        // 注意：若部署到公開網路，請小心保護您的 API Key
+        const apiKey = ""; 
+
+        const FamilyFinanceAnalyzer = () => {
+            // --- 初始範例數據 ---
+            const defaultIncome = [
+                { id: 1, name: '薪資收入 (本人)', amount: 60000 },
+                { id: 2, name: '薪資收入 (配偶)', amount: 45000 },
+            ];
+
+            const defaultExpenses = [
+                { id: 1, name: '伙食費', amount: 18000 },
+                { id: 2, name: '交通/油錢', amount: 5000 },
+                { id: 3, name: '水電瓦斯/手機', amount: 4500 },
+                { id: 4, name: '保險費', amount: 6000 },
+                { id: 5, name: '子女教育', amount: 12000 },
+            ];
+
+            const defaultDebts = [
+                { id: 1, name: '自住房屋 (第一筆房貸)', balance: 8500000, monthlyPayment: 32000, rate: 2.15, type: 'mortgage' },
+                { id: 2, name: '汽車貸款', balance: 450000, monthlyPayment: 12000, rate: 4.5, type: 'car' },
+            ];
+
+            const defaultAssets = [
+                { id: 1, name: '活存/緊急預備金', value: 300000, monthlyIncome: 300, rate: 1.2, type: 'cash' }, 
+                { id: 2, name: '美債 20年期 ETF', value: 1500000, monthlyIncome: 5000, rate: 4.0, type: 'financial' }, 
+                { id: 3, name: '自住房屋 (估值)', value: 14500000, monthlyIncome: 0, rate: 0, type: 'real_estate' },
+            ];
+
+            // --- LocalStorage Helper ---
+            const useStickyState = (defaultValue, key) => {
+                const [value, setValue] = useState(() => {
+                    try {
+                        const stickyValue = window.localStorage.getItem(key);
+                        return stickyValue !== null ? JSON.parse(stickyValue) : defaultValue;
+                    } catch (e) {
+                        return defaultValue;
+                    }
+                });
+                useEffect(() => {
+                    try {
+                        window.localStorage.setItem(key, JSON.stringify(value));
+                    } catch (e) {
+                        console.warn("Storage update failed", e);
+                    }
+                }, [key, value]);
+                return [value, setValue];
+            };
+
+            const [incomes, setIncomes] = useStickyState(defaultIncome, 'ffa_incomes');
+            const [expenses, setExpenses] = useStickyState(defaultExpenses, 'ffa_expenses');
+            const [debts, setDebts] = useStickyState(defaultDebts, 'ffa_debts');
+            const [assets, setAssets] = useStickyState(defaultAssets, 'ffa_assets');
+            
+            // 新增項目的暫存狀態
+            const [newItem, setNewItem] = useState({ 
+                name: '', amount: '', type: 'asset', assetType: 'financial',
+                balance: '', rate: '',
+                mortgageBalance: '', mortgageMonthlyPayment: '', mortgageRate: '', mortgageYears: '', mortgageGrace: '',
+                mortgage2Balance: '', mortgage2MonthlyPayment: '', mortgage2Rate: '', mortgage2Years: '', mortgage2Grace: ''
+            });
+
+            // UI 狀態
+            const [editingId, setEditingId] = useState(null);
+            const [activeTab, setActiveTab] = useState('asset');
+            const [showPropertyTip, setShowPropertyTip] = useState(false);
+            const [isListExpanded, setIsListExpanded] = useState(true); 
+
+            // AI 狀態
+            const [isAiLoading, setIsAiLoading] = useState(false);
+            const [showAiModal, setShowAiModal] = useState(false);
+            const [aiAdvice, setAiAdvice] = useState('');
+
+            // 售出模態框狀態
+            const [sellModal, setSellModal] = useState({
+                isOpen: false, asset: null, finalPrice: '', acquisitionCost: '',
+                brokerageFee: '', landTax: '', purchaseFees: '', renovationCost: '',
+                taxRateType: 'old', relatedDebtId: 'none'
+            });
+
+            // --- 房地合一稅率選項 ---
+            const taxRateOptions = [
+                { id: 'old', label: '舊制 (2016前取得)', rate: 0 },
+                { id: '45', label: '持有 2 年以內 (45%)', rate: 45 },
+                { id: '35', label: '持有 2 ~ 5 年 (35%)', rate: 35 },
+                { id: '20', label: '持有 5 ~ 10 年 (20%)', rate: 20 },
+                { id: '15', label: '持有 10 年以上 (15%)', rate: 15 },
+                { id: 'self', label: '自住滿 6 年 (400萬免稅，餘10%)', rate: 10 },
+            ];
+
+            // --- 計算核心邏輯 ---
+            const totalSalaryIncome = incomes.reduce((sum, item) => sum + Number(item.amount), 0);
+            const totalPassiveIncome = assets.reduce((sum, item) => sum + Number(item.monthlyIncome), 0);
+            const totalIncome = totalSalaryIncome + totalPassiveIncome;
+
+            const totalLivingExpenses = expenses.reduce((sum, item) => sum + Number(item.amount), 0);
+            const totalDebtPayment = debts.reduce((sum, item) => sum + Number(item.monthlyPayment), 0);
+            const totalMonthlyOutflow = totalLivingExpenses + totalDebtPayment;
+
+            const totalAssetValue = assets.reduce((sum, item) => sum + Number(item.value), 0);
+            const totalDebtBalance = debts.reduce((sum, item) => sum + Number(item.balance), 0);
+            const netWorth = totalAssetValue - totalDebtBalance;
+            
+            const cashAssets = assets.filter(a => a.type === 'cash').reduce((sum, item) => sum + Number(item.value), 0);
+            const survivalMonths = totalMonthlyOutflow > 0 ? (cashAssets / totalMonthlyOutflow) : 0;
+
+            const netCashFlow = totalIncome - totalMonthlyOutflow;
+            const dtiRatio = totalIncome > 0 ? (totalDebtPayment / totalIncome) * 100 : 0;
+            
+            const fiScore = totalLivingExpenses > 0 ? (totalPassiveIncome / totalLivingExpenses) * 100 : 0;
+
+            // --- 圖表數據 ---
+            const comparisonData = [
+                {
+                name: '每月收支',
+                主動收入: totalSalaryIncome,
+                被動收入: totalPassiveIncome,
+                生活開銷: totalLivingExpenses,
+                債務還款: totalDebtPayment,
+                }
+            ];
+
+            // --- Gemini AI 整合 ---
+            const generateFinancialReport = () => {
+                return `
+                請擔任一位專業的台灣理財顧問，根據以下家庭財務數據進行分析並給出建議：
+                
+                【財務概況】
+                - 月總收入: ${totalIncome} (主動: ${totalSalaryIncome}, 被動: ${totalPassiveIncome})
+                - 月總支出: ${totalMonthlyOutflow} (生活: ${totalLivingExpenses}, 還債: ${totalDebtPayment})
+                - 每月淨現金流: ${netCashFlow}
+                - 總資產: ${totalAssetValue} (現金水位: ${cashAssets})
+                - 總負債: ${totalDebtBalance}
+                - 淨資產: ${netWorth}
+                - 負債收支比 (DTI): ${dtiRatio.toFixed(1)}%
+                - 緊急預備金存量: ${survivalMonths.toFixed(1)} 個月
+                - 財務自由度: ${fiScore.toFixed(1)}%
+
+                【資產明細】
+                ${assets.map(a => `- ${a.name}: ${a.value} (月收:${a.monthlyIncome})`).join('\n')}
+
+                【負債明細】
+                ${debts.map(d => `- ${d.name}: 餘額 ${d.balance}, 月付 ${d.monthlyPayment}, 利率 ${d.rate}%`).join('\n')}
+
+                請用繁體中文回答，針對以下三點給出簡潔有力的建議：
+                1. 現金流健康度診斷
+                2. 債務風險評估與優化建議
+                3. 資產配置調整建議
+                `;
+            };
+
+            const handleAskAI = async () => {
+                if (!apiKey) {
+                    setAiAdvice("請在程式碼中設定您的 Gemini API Key 才能使用 AI 功能。");
+                    setShowAiModal(true);
+                    return;
+                }
+
+                setIsAiLoading(true);
+                setShowAiModal(true);
+                setAiAdvice('');
+
+                try {
+                const prompt = generateFinancialReport();
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+                });
+
+                const data = await response.json();
+                if (data.candidates && data.candidates[0].content) {
+                    setAiAdvice(data.candidates[0].content.parts[0].text);
+                } else {
+                    setAiAdvice("抱歉，AI 暫時無法回應，請稍後再試。");
+                }
+                } catch (error) {
+                console.error("AI Error:", error);
+                setAiAdvice("連線發生錯誤，請檢查網路狀態。");
+                } finally {
+                setIsAiLoading(false);
+                }
+            };
+
+            // --- 操作與輸入處理 ---
+            const handleInputChange = (field, value) => {
+                let updatedItem = { ...newItem, [field]: value };
+                if (updatedItem.type === 'asset' && ['financial', 'cash'].includes(updatedItem.assetType)) {
+                if (field === 'balance' || field === 'rate') {
+                    const principal = Number(updatedItem.balance);
+                    const rate = Number(updatedItem.rate);
+                    if (!isNaN(principal) && !isNaN(rate)) {
+                    const monthly = Math.round((principal * rate / 100) / 12);
+                    updatedItem.amount = monthly > 0 ? monthly.toString() : '';
+                    }
+                }
+                }
+                setNewItem(updatedItem);
+            };
+
+            const calculateMortgage = (balance, rate, years, grace) => {
+                const P = Number(balance);
+                const r = Number(rate) / 100 / 12;
+                const n = Number(years) * 12;
+                const g = Number(grace) * 12;
+                if (P <= 0 || n <= 0) return { interestOnly: 0, fullPayment: 0 };
+                const interestOnly = Math.round(P * r);
+                const remainingN = n - g;
+                let fullPayment = 0;
+                if (remainingN > 0) {
+                fullPayment = Math.round(P * (r * Math.pow(1 + r, remainingN)) / (Math.pow(1 + r, remainingN) - 1));
+                }
+                return { interestOnly, fullPayment };
+            };
+
+            useEffect(() => {
+                if (newItem.type === 'asset' && newItem.assetType === 'real_estate' && !editingId) {
+                const { interestOnly, fullPayment } = calculateMortgage(newItem.mortgageBalance, newItem.mortgageRate, newItem.mortgageYears, newItem.mortgageGrace);
+                const payment = newItem.mortgageGrace > 0 ? interestOnly : fullPayment;
+                setNewItem(prev => ({ ...prev, mortgageMonthlyPayment: payment.toString() }));
+                }
+            }, [newItem.mortgageBalance, newItem.mortgageRate, newItem.mortgageYears, newItem.mortgageGrace, editingId]);
+
+            useEffect(() => {
+                if (newItem.type === 'asset' && newItem.assetType === 'real_estate' && !editingId) {
+                const { interestOnly, fullPayment } = calculateMortgage(newItem.mortgage2Balance, newItem.mortgage2Rate, newItem.mortgage2Years, newItem.mortgage2Grace);
+                const payment = newItem.mortgage2Grace > 0 ? interestOnly : fullPayment;
+                setNewItem(prev => ({ ...prev, mortgage2MonthlyPayment: payment.toString() }));
+                }
+            }, [newItem.mortgage2Balance, newItem.mortgage2Rate, newItem.mortgage2Years, newItem.mortgage2Grace, editingId]);
+
+            const handleAddItem = () => {
+                if (!newItem.name || !newItem.amount) return;
+                
+                const getMortgageNote = (grace, rate, years) => {
+                    if(Number(grace) > 0) return `寬限期 ${grace} 年 (目前繳息)`;
+                    return `${years}年期 ${rate}%`;
+                };
+
+                if (editingId) {
+                if (newItem.type === 'asset') {
+                    setAssets(assets.map(item => item.id === editingId ? { ...item, name: newItem.name, value: Number(newItem.balance || 0), monthlyIncome: Number(newItem.amount || 0), rate: Number(newItem.rate || 0), type: newItem.assetType || 'financial' } : item));
+                } else if (newItem.type === 'debt') {
+                    setDebts(debts.map(item => item.id === editingId ? { ...item, name: newItem.name, balance: Number(newItem.balance || 0), monthlyPayment: Number(newItem.amount || 0), rate: Number(newItem.rate || 0) } : item));
+                } else if (newItem.type === 'income') {
+                    setIncomes(incomes.map(item => item.id === editingId ? { ...item, name: newItem.name, amount: Number(newItem.amount) } : item));
+                } else if (newItem.type === 'expense') {
+                    setExpenses(expenses.map(item => item.id === editingId ? { ...item, name: newItem.name, amount: Number(newItem.amount) } : item));
+                }
+                setEditingId(null);
+                } else {
+                if (newItem.type === 'asset') {
+                    const newAsset = { id: Date.now(), name: newItem.name, value: Number(newItem.balance || 0), monthlyIncome: Number(newItem.amount || 0), rate: Number(newItem.rate || 0), type: newItem.assetType || 'financial' };
+                    setAssets([...assets, newAsset]);
+                    if (newItem.assetType === 'real_estate' && Number(newItem.mortgageBalance) > 0) {
+                    const newMortgage = { id: Date.now() + 1, name: `${newItem.name} (一貸)`, balance: Number(newItem.mortgageBalance), monthlyPayment: Number(newItem.mortgageMonthlyPayment || 0), rate: Number(newItem.mortgageRate || 0), type: 'mortgage', note: getMortgageNote(newItem.mortgageGrace, newItem.mortgageRate, newItem.mortgageYears) };
+                    setDebts(prev => [...prev, newMortgage]);
+                    }
+                    if (newItem.assetType === 'real_estate' && Number(newItem.mortgage2Balance) > 0) {
+                    const newMortgage2 = { id: Date.now() + 2, name: `${newItem.name} (二貸)`, balance: Number(newItem.mortgage2Balance), monthlyPayment: Number(newItem.mortgage2MonthlyPayment || 0), rate: Number(newItem.mortgage2Rate || 0), type: 'mortgage', note: getMortgageNote(newItem.mortgage2Grace, newItem.mortgage2Rate, newItem.mortgage2Years) };
+                    setDebts(prev => [...prev, newMortgage2]);
+                    }
+                    setActiveTab('asset');
+                } else if (newItem.type === 'income') {
+                    setIncomes([...incomes, { id: Date.now(), name: newItem.name, amount: Number(newItem.amount) }]);
+                    setActiveTab('income');
+                } else if (newItem.type === 'expense') {
+                    setExpenses([...expenses, { id: Date.now(), name: newItem.name, amount: Number(newItem.amount) }]);
+                    setActiveTab('expense');
+                } else if (newItem.type === 'debt') {
+                    setDebts([...debts, { id: Date.now(), name: newItem.name, monthlyPayment: Number(newItem.amount), balance: Number(newItem.balance || 0), rate: Number(newItem.rate || 0), type: newItem.name.includes('房') ? 'mortgage' : newItem.name.includes('車') ? 'car' : 'credit' }]);
+                    setActiveTab('debt');
+                }
+                }
+                setNewItem({ 
+                name: '', amount: '', type: newItem.type, assetType: newItem.assetType, balance: '', rate: '',
+                mortgageBalance: '', mortgageMonthlyPayment: '', mortgageRate: '', mortgageYears: '', mortgageGrace: '',
+                mortgage2Balance: '', mortgage2MonthlyPayment: '', mortgage2Rate: '', mortgage2Years: '', mortgage2Grace: ''
+                });
+            };
+
+            const handleEdit = (item, category) => {
+                setEditingId(item.id);
+                setActiveTab(category);
+                let loadedItem = {
+                name: item.name, type: category, amount: '', balance: '', rate: '', assetType: 'financial',
+                mortgageBalance: '', mortgageMonthlyPayment: '', mortgageRate: '', mortgageYears: '', mortgageGrace: '',
+                mortgage2Balance: '', mortgage2MonthlyPayment: '', mortgage2Rate: '', mortgage2Years: '', mortgage2Grace: ''
+                };
+                if (category === 'asset') {
+                loadedItem.amount = item.monthlyIncome; loadedItem.balance = item.value; loadedItem.rate = item.rate; loadedItem.assetType = item.type;
+                } else if (category === 'debt') {
+                loadedItem.amount = item.monthlyPayment; loadedItem.balance = item.balance; loadedItem.rate = item.rate;
+                } else {
+                loadedItem.amount = item.amount;
+                }
+                setNewItem(prev => ({ ...prev, ...loadedItem }));
+            };
+
+            const handleCancelEdit = () => {
+                setEditingId(null);
+                setNewItem({ 
+                name: '', amount: '', type: activeTab === 'income' || activeTab === 'expense' ? activeTab : 'asset', 
+                assetType: 'financial', balance: '', rate: '',
+                mortgageBalance: '', mortgageMonthlyPayment: '', mortgageRate: '', mortgageYears: '', mortgageGrace: '',
+                mortgage2Balance: '', mortgage2MonthlyPayment: '', mortgage2Rate: '', mortgage2Years: '', mortgage2Grace: ''
+                });
+            };
+
+            const handleDelete = (id, type) => {
+                if (editingId === id) handleCancelEdit();
+                if (type === 'income') setIncomes(incomes.filter(i => i.id !== id));
+                if (type === 'expense') setExpenses(expenses.filter(i => i.id !== id));
+                if (type === 'debt') setDebts(debts.filter(i => i.id !== id));
+                if (type === 'asset') setAssets(assets.filter(i => i.id !== id));
+            };
+
+            const handleReset = () => {
+                if(window.confirm("確定要刪除所有資料並恢復預設值嗎？")) {
+                setIncomes(defaultIncome); setExpenses(defaultExpenses); setDebts(defaultDebts); setAssets(defaultAssets);
+                setEditingId(null); localStorage.clear();
+                }
+            };
+
+            const openSellModal = (asset) => {
+                const relatedDebt = debts.find(d => d.name.includes(asset.name.replace('(估值)', '').trim()) || (asset.type === 'real_estate' && d.type === 'mortgage'));
+                setSellModal({
+                isOpen: true, asset: asset, finalPrice: asset.value, acquisitionCost: Math.floor(asset.value * 0.7),
+                brokerageFee: '', landTax: '', purchaseFees: '', renovationCost: '', taxRateType: 'old', relatedDebtId: relatedDebt ? relatedDebt.id : 'none'
+                });
+            };
+
+            const calculateEstimatedTax = () => {
+                const price = Number(sellModal.finalPrice) || 0;
+                const acquisition = Number(sellModal.acquisitionCost) || 0;
+                const brokerage = Number(sellModal.brokerageFee) || 0;
+                const landTax = Number(sellModal.landTax) || 0;
+                const purchaseFees = Number(sellModal.purchaseFees) || 0;
+                const renovation = Number(sellModal.renovationCost) || 0;
+                const profit = price - acquisition - brokerage - landTax - purchaseFees - renovation;
+                if (profit <= 0) return 0;
+                if (sellModal.taxRateType === 'old') return 0;
+                if (sellModal.taxRateType === 'self') return profit > 4000000 ? (profit - 4000000) * 0.1 : 0;
+                return profit * (Number(sellModal.taxRateType) / 100);
+            };
+
+            const handleSellConfirm = () => {
+                const { asset, finalPrice, brokerageFee, landTax, relatedDebtId } = sellModal;
+                if (!asset) return;
+                const price = Number(finalPrice) || 0;
+                const cashOutCosts = Number(brokerageFee) + Number(landTax);
+                const estimatedTax = calculateEstimatedTax();
+                let debtAmount = 0;
+                if (relatedDebtId && relatedDebtId !== 'none') {
+                const debt = debts.find(d => d.id === Number(relatedDebtId));
+                if (debt) debtAmount = debt.balance;
+                setDebts(prev => prev.filter(d => d.id !== Number(relatedDebtId)));
+                }
+                const netProceeds = price - cashOutCosts - estimatedTax - debtAmount;
+                setAssets(prev => prev.filter(a => a.id !== asset.id));
+                if (netProceeds > 0) {
+                const newCashAsset = { id: Date.now(), name: `售出回補 - ${asset.name}`, value: netProceeds, monthlyIncome: Math.floor(netProceeds * 0.012 / 12), rate: 1.2, type: 'cash' };
+                setAssets(prev => [...prev, newCashAsset]);
+                }
+                setSellModal({ ...sellModal, isOpen: false });
+            };
+
+            const formatCurrency = (num) => new Intl.NumberFormat('zh-TW', { style: 'currency', currency: 'TWD', maximumFractionDigits: 0 }).format(num);
+            const getAssetIcon = (type) => {
+                switch(type) {
+                case 'cash': return <Wallet size={18} className="text-green-600" />;
+                case 'real_estate': return <Building size={18} className="text-blue-600" />;
+                default: return <Landmark size={18} className="text-purple-600" />;
+                }
+            };
+            const getAssetTypeLabel = (type) => {
+                switch(type) {
+                case 'cash': return '現金/存款';
+                case 'real_estate': return '房地產';
+                default: return '金融資產';
+                }
+            };
+            const getTaxRateLabel = (type) => {
+                const opt = taxRateOptions.find(o => o.id === type);
+                return opt ? opt.label.split('(')[1]?.replace(')', '') || '舊制' : '';
+            };
+
+            const isRealEstateInputMode = newItem.type === 'asset' && newItem.assetType === 'real_estate';
+            const showRateInput = (newItem.type === 'debt' && !isRealEstateInputMode) || (newItem.type === 'asset' && ['financial', 'cash'].includes(newItem.assetType));
+
+            return (
+                <div className="max-w-6xl mx-auto p-4 font-sans relative">
+                
+                {/* AI Modal */}
+                {showAiModal && (
+                    <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[85vh]">
+                        <div className="bg-gradient-to-r from-purple-600 to-blue-600 p-4 border-b flex justify-between items-center flex-shrink-0 text-white">
+                        <h3 className="font-bold text-lg flex items-center gap-2"><Sparkles className="text-yellow-300" /> AI 智能財務顧問診斷</h3>
+                        <button onClick={() => setShowAiModal(false)} className="text-white/80 hover:text-white"><X size={24} /></button>
+                        </div>
+                        <div className="p-6 overflow-y-auto bg-gray-50 flex-grow">
+                        {isAiLoading ? (
+                            <div className="flex flex-col items-center justify-center py-10 space-y-4">
+                            <Loader2 className="w-12 h-12 text-blue-500 animate-spin" />
+                            <p className="text-gray-500 font-medium animate-pulse">正在分析您的財務大數據...</p>
+                            </div>
+                        ) : (
+                            <div className="prose prose-sm max-w-none text-gray-700 leading-relaxed whitespace-pre-line">{aiAdvice}</div>
+                        )}
+                        </div>
+                        {!isAiLoading && <div className="p-4 bg-white border-t flex justify-end"><button onClick={() => setShowAiModal(false)} className="px-6 py-2 bg-gray-800 text-white rounded-lg hover:bg-gray-700 transition-colors">關閉報告</button></div>}
+                    </div>
+                    </div>
+                )}
+
+                {/* 售出 Modal */}
+                {sellModal.isOpen && (
+                    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
+                        <div className="bg-gray-50 p-4 border-b flex justify-between items-center flex-shrink-0">
+                        <h3 className="font-bold text-lg text-gray-800 flex items-center gap-2"><Calculator className="text-blue-600" /> 房產稅務與變現試算</h3>
+                        <button onClick={() => setSellModal({ ...sellModal, isOpen: false })} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
+                        </div>
+                        <div className="p-6 space-y-4 overflow-y-auto">
+                        <div className="p-3 bg-blue-50 rounded-lg border border-blue-100 mb-2"><div className="font-bold text-gray-800 text-lg">{sellModal.asset?.name}</div></div>
+                        <div className="grid grid-cols-2 gap-4">
+                            <div className="col-span-2"><label className="block text-sm font-bold text-gray-700 mb-1">預估成交總價</label><input type="number" className="w-full p-2 pl-2 border rounded-lg focus:ring-2 focus:ring-blue-200 outline-none font-bold text-lg text-gray-800" value={sellModal.finalPrice} onChange={(e) => setSellModal({...sellModal, finalPrice: e.target.value})} /></div>
+                            <div className="col-span-1"><label className="block text-xs font-bold text-gray-500 mb-1">取得成本 (買入價)</label><input type="number" className="w-full p-2 border rounded-lg text-sm" value={sellModal.acquisitionCost} onChange={(e) => setSellModal({...sellModal, acquisitionCost: e.target.value})} /></div>
+                            <div className="col-span-1"><label className="block text-xs font-bold text-gray-500 mb-1">裝修成本 (可舉證)</label><input type="number" className="w-full p-2 border rounded-lg text-sm" value={sellModal.renovationCost} onChange={(e) => setSellModal({...sellModal, renovationCost: e.target.value})} /></div>
+                            <div className="col-span-1"><label className="block text-xs font-bold text-gray-500 mb-1">購入稅費 (契稅代書)</label><input type="number" className="w-full p-2 border rounded-lg text-sm" value={sellModal.purchaseFees} onChange={(e) => setSellModal({...sellModal, purchaseFees: e.target.value})} /></div>
+                            <div className="col-span-1"><label className="block text-xs font-bold text-gray-500 mb-1">售出稅費 (仲介代書)</label><input type="number" className="w-full p-2 border rounded-lg text-sm" value={sellModal.brokerageFee} onChange={(e) => setSellModal({...sellModal, brokerageFee: e.target.value})} /></div>
+                            <div className="col-span-1"><label className="block text-xs font-bold text-gray-500 mb-1">土地增值稅</label><input type="number" className="w-full p-2 border rounded-lg text-sm" value={sellModal.landTax} onChange={(e) => setSellModal({...sellModal, landTax: e.target.value})} /></div>
+                            <div className="col-span-2 mt-2"><label className="block text-sm font-bold text-gray-700 mb-1">房地合一稅制</label><select className="w-full p-2 border rounded-lg bg-white" value={sellModal.taxRateType} onChange={(e) => setSellModal({...sellModal, taxRateType: e.target.value})}>{taxRateOptions.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}</select></div>
+                            <div className="col-span-2"><label className="block text-sm font-bold text-gray-700 mb-1">結清房貸</label><select className="w-full p-2 border rounded-lg bg-white" value={sellModal.relatedDebtId} onChange={(e) => setSellModal({...sellModal, relatedDebtId: e.target.value})}><option value="none">無 / 不結清</option>{debts.map(debt => <option key={debt.id} value={debt.id}>{debt.name} (欠款: {formatCurrency(debt.balance)})</option>)}</select></div>
+                        </div>
+                        <div className="mt-4 border-t border-gray-200 bg-gray-50 p-4 rounded-lg space-y-4">
+                            <div>
+                                <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 border-b pb-1">Step 1. 稅務獲利計算</h4>
+                                <div className="text-xs space-y-1 text-gray-600">
+                                <div className="flex justify-between"><span>成交價</span><span>{formatCurrency(Number(sellModal.finalPrice))}</span></div>
+                                <div className="flex justify-between font-bold text-gray-700 border-t pt-1"><span>= 稅前獲利</span><span>{formatCurrency((Number(sellModal.finalPrice)||0) - (Number(sellModal.acquisitionCost)||0) - (Number(sellModal.brokerageFee)||0) - (Number(sellModal.landTax)||0) - (Number(sellModal.purchaseFees)||0) - (Number(sellModal.renovationCost)||0))}</span></div>
+                                </div>
+                            </div>
+                            <div>
+                                <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 border-b pb-1">Step 2. 淨現金流計算</h4>
+                                <div className="space-y-1 text-sm">
+                                    <div className="flex justify-between text-red-500"><span>- 預估房地合一稅 ({getTaxRateLabel(sellModal.taxRateType)})</span><span>{formatCurrency(calculateEstimatedTax())}</span></div>
+                                    <div className="border-t-2 border-gray-300 pt-2 mt-2 flex justify-between items-center"><span className="font-bold text-gray-800">淨收回現金</span><span className="text-xl font-bold text-blue-600">{formatCurrency((Number(sellModal.finalPrice)||0) - (Number(sellModal.brokerageFee)||0) - (Number(sellModal.landTax)||0) - calculateEstimatedTax() - (sellModal.relatedDebtId !== 'none' ? (debts.find(d => d.id == sellModal.relatedDebtId)?.balance || 0) : 0))}</span></div>
+                                </div>
+                            </div>
+                        </div>
+                        <button onClick={handleSellConfirm} className="w-full mt-2 py-3 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 transition-colors shadow-lg shadow-blue-200">確認入帳 (更新資產)</button>
+                        </div>
+                    </div>
+                    </div>
+                )}
+
+                <header className="mb-6 flex flex-col md:flex-row md:justify-between md:items-center bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                    <div>
+                    <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2"><ShieldCheck className="w-8 h-8 text-blue-600" /> 家庭資產負債與現金流分析</h1>
+                    <p className="text-gray-500 text-sm mt-1 flex items-center gap-2"><span className="bg-green-100 text-green-700 px-2 py-0.5 rounded text-xs flex items-center gap-1"><Save size={10}/> 自動儲存中</span> 全方位掌握現金水位、資產淨值與現金流</p>
+                    </div>
+                    <div className="mt-4 md:mt-0 flex gap-2">
+                    <button onClick={handleAskAI} className="flex items-center gap-1 px-4 py-2 text-sm text-white bg-gradient-to-r from-purple-600 to-blue-600 rounded-lg hover:opacity-90 transition-opacity shadow-md"><Sparkles size={16} /> AI 智能財務診斷</button>
+                    <button onClick={handleReset} className="flex items-center gap-1 px-4 py-2 text-sm text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"><RotateCcw size={16} /> 恢復預設</button>
+                    </div>
+                </header>
+
+                {/* 頂部總結卡片 */}
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+                    <div className="bg-white p-4 rounded-xl shadow-sm border-l-4 border-purple-500">
+                    <p className="text-gray-500 text-sm font-bold">家庭淨資產 (Net Worth)</p>
+                    <div className="flex items-end gap-2 mt-1"><p className={`text-2xl font-bold ${netWorth >= 0 ? 'text-purple-700' : 'text-red-600'}`}>{formatCurrency(netWorth)}</p></div>
+                    </div>
+                    <div className="bg-white p-4 rounded-xl shadow-sm border-l-4 border-green-500">
+                    <p className="text-gray-500 text-sm font-bold">現金水位 (緊急預備)</p>
+                    <div className="flex items-end gap-2 mt-1"><p className="text-2xl font-bold text-gray-800">{formatCurrency(cashAssets)}</p></div>
+                    <div className="mt-2 text-xs"><span className={`${survivalMonths < 3 ? 'text-red-500' : 'text-green-600'} font-bold`}>{survivalMonths.toFixed(1)} 個月</span> 可支撐生活</div>
+                    </div>
+                    <div className="bg-white p-4 rounded-xl shadow-sm border-l-4 border-blue-500">
+                    <div className="flex justify-between items-start"><p className="text-gray-500 text-sm font-bold">財務自由度 (FI Score)</p><Lock size={16} className={fiScore >= 100 ? "text-blue-600" : "text-gray-300"} /></div>
+                    <div className="flex items-end gap-2 mt-1"><p className="text-2xl font-bold text-blue-600">{fiScore.toFixed(1)}%</p></div>
+                    </div>
+                    <div className={`bg-white p-4 rounded-xl shadow-sm border-l-4 ${netCashFlow >= 0 ? 'border-orange-400' : 'border-red-600'}`}>
+                    <p className="text-gray-500 text-sm font-bold">每月淨現金流</p>
+                    <div className="flex items-end gap-2 mt-1"><span className={`text-2xl font-bold ${netCashFlow >= 0 ? 'text-gray-800' : 'text-red-600'}`}>{netCashFlow > 0 ? '+' : ''}{formatCurrency(netCashFlow)}</span></div>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    {/* 左側輸入區 */}
+                    <div className="lg:col-span-5 space-y-6">
+                    <div className={`bg-white p-5 rounded-xl shadow-sm border transition-colors ${editingId ? 'border-yellow-300 shadow-md bg-yellow-50' : isRealEstateInputMode ? 'border-blue-300 shadow-md' : 'border-gray-100'}`}>
+                        <h3 className="font-bold text-gray-700 mb-4 flex items-center gap-2 text-lg">
+                        {editingId ? <Edit2 size={20} className="text-yellow-600" /> : <Plus size={20} className="text-blue-600" />}
+                        {editingId ? '編輯項目中' : (isRealEstateInputMode ? '新增房產與關聯房貸' : '新增資產與收支')}
+                        </h3>
+                        
+                        {!editingId && (
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3">
+                            {[{ id: 'asset', label: '資產/存款', color: 'bg-green-100 text-green-700' }, { id: 'debt', label: '貸款負債', color: 'bg-orange-100 text-orange-700' }, { id: 'income', label: '薪資收入', color: 'bg-blue-100 text-blue-700' }, { id: 'expense', label: '生活支出', color: 'bg-yellow-100 text-yellow-700' }].map((type) => (
+                            <button key={type.id} onClick={() => setNewItem({ ...newItem, type: type.id })} className={`py-2 px-1 rounded-lg text-xs md:text-sm font-medium transition-all border ${newItem.type === type.id ? type.color + ' border-current' : 'bg-gray-50 text-gray-500 border-transparent'}`}>{type.label}</button>
+                            ))}
+                        </div>
+                        )}
+                        
+                        {newItem.type === 'asset' && (!editingId || (editingId && activeTab === 'asset')) && (
+                        <div className="flex gap-2 mb-3 p-2 bg-gray-50 rounded-lg">
+                            {[{ id: 'cash', label: '現金/存款' }, { id: 'financial', label: '股票/債券' }, { id: 'real_estate', label: '房地產' }].map(sub => (
+                            <button key={sub.id} onClick={() => setNewItem({ ...newItem, assetType: sub.id })} className={`flex-1 text-xs py-1.5 rounded-md transition-colors ${newItem.assetType === sub.id ? 'bg-white shadow text-green-700 font-bold' : 'text-gray-500'}`}>{sub.label}</button>
+                            ))}
+                        </div>
+                        )}
+
+                        <div className="space-y-3">
+                        <input type="text" placeholder={isRealEstateInputMode ? "房產名稱" : "項目名稱"} className="w-full p-3 border border-gray-200 rounded-lg outline-none focus:border-blue-400" value={newItem.name} onChange={(e) => handleInputChange('name', e.target.value)} />
+                        <div className="grid grid-cols-2 gap-3">
+                            {(newItem.type === 'debt' || newItem.type === 'asset') && (
+                            <div className="relative col-span-2"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">{newItem.type === 'asset' ? (isRealEstateInputMode ? '房屋估值' : '總現值') : '總欠款'}</span><input type="number" placeholder="金額" className="w-full p-3 pl-16 border border-gray-200 rounded-lg outline-none focus:border-blue-400" value={newItem.balance} onChange={(e) => handleInputChange('balance', e.target.value)} /></div>
+                            )}
+                            {showRateInput && (
+                            <div className="relative col-span-1"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">{newItem.type === 'asset' ? '配息率 %' : '年利率 %'}</span><input type="number" placeholder="%" className="w-full p-3 pl-16 border border-gray-200 rounded-lg outline-none focus:border-blue-400" value={newItem.rate} onChange={(e) => handleInputChange('rate', e.target.value)} /></div>
+                            )}
+                            <div className={`relative ${showRateInput ? 'col-span-1' : 'col-span-2'}`}><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">{newItem.type === 'asset' ? '月收入' : newItem.type === 'debt' ? '月還款' : '月金額'}</span><input type="number" placeholder={showRateInput ? "自動計算" : "金額"} className={`w-full p-3 pl-16 border border-gray-200 rounded-lg outline-none focus:border-blue-400 ${showRateInput ? 'bg-gray-50' : ''}`} value={newItem.amount} onChange={(e) => handleInputChange('amount', e.target.value)} /></div>
+                        </div>
+
+                        {/* 房貸專屬輸入區 */}
+                        {isRealEstateInputMode && !editingId && (
+                            <div className="mt-4 pt-4 border-t border-dashed border-gray-300 animate-in fade-in slide-in-from-top-2">
+                            <div className="flex items-center gap-2 mb-3 text-sm font-bold text-gray-600"><Home size={16} /> 關聯房貸資訊 (選填)</div>
+                            <div className="mb-4">
+                                <div className="text-xs font-bold text-blue-600 mb-2 border-l-2 border-blue-500 pl-2">第一筆房貸</div>
+                                <div className="grid grid-cols-2 gap-3">
+                                <div className="relative col-span-2"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">房貸餘額</span><input type="number" placeholder="若無則留空" className="w-full p-3 pl-16 border border-blue-100 bg-blue-50 rounded-lg outline-none" value={newItem.mortgageBalance} onChange={(e) => setNewItem({...newItem, mortgageBalance: e.target.value})}/></div>
+                                <div className="relative"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">年利率 %</span><input type="number" placeholder="%" className="w-full p-3 pl-16 border border-blue-100 bg-blue-50 rounded-lg outline-none" value={newItem.mortgageRate} onChange={(e) => setNewItem({...newItem, mortgageRate: e.target.value})}/></div>
+                                <div className="relative"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">貸款年期</span><input type="number" placeholder="年" className="w-full p-3 pl-16 border border-blue-100 bg-blue-50 rounded-lg outline-none" value={newItem.mortgageYears} onChange={(e) => setNewItem({...newItem, mortgageYears: e.target.value})}/></div>
+                                <div className="relative"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">寬限期(年)</span><input type="number" placeholder="0" className="w-full p-3 pl-16 border border-blue-100 bg-blue-50 rounded-lg outline-none" value={newItem.mortgageGrace} onChange={(e) => setNewItem({...newItem, mortgageGrace: e.target.value})}/></div>
+                                <div className="relative"><span className="absolute left-3 top-3 text-gray-500 text-xs font-bold">預估月付</span><input type="number" className="w-full p-3 pl-16 border border-blue-100 bg-white text-blue-800 font-bold rounded-lg outline-none" value={newItem.mortgageMonthlyPayment} readOnly/></div>
+                                </div>
+                            </div>
+                            <div className="border-t border-gray-200 pt-3">
+                                <div className="text-xs font-bold text-gray-500 mb-2 border-l-2 border-gray-400 pl-2">第二筆房貸 (選填)</div>
+                                <div className="grid grid-cols-2 gap-3">
+                                <div className="relative col-span-2"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">貸款餘額</span><input type="number" placeholder="輸入貸款金額 (如: 500000)" className="w-full p-3 pl-16 border border-gray-200 bg-gray-50 rounded-lg outline-none" value={newItem.mortgage2Balance} onChange={(e) => setNewItem({...newItem, mortgage2Balance: e.target.value})}/></div>
+                                <div className="relative"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">年利率 %</span><input type="number" placeholder="%" className="w-full p-3 pl-16 border border-gray-200 bg-gray-50 rounded-lg outline-none" value={newItem.mortgage2Rate} onChange={(e) => setNewItem({...newItem, mortgage2Rate: e.target.value})}/></div>
+                                <div className="relative"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">貸款年期</span><input type="number" placeholder="年" className="w-full p-3 pl-16 border border-gray-200 bg-gray-50 rounded-lg outline-none" value={newItem.mortgage2Years} onChange={(e) => setNewItem({...newItem, mortgage2Years: e.target.value})}/></div>
+                                <div className="relative"><span className="absolute left-3 top-3 text-gray-400 text-xs font-bold">寬限期(年)</span><input type="number" placeholder="0" className="w-full p-3 pl-16 border border-gray-200 bg-gray-50 rounded-lg outline-none" value={newItem.mortgage2Grace} onChange={(e) => setNewItem({...newItem, mortgage2Grace: e.target.value})}/></div>
+                                <div className="relative"><span className="absolute left-3 top-3 text-gray-500 text-xs font-bold">預估月付</span><input type="number" className="w-full p-3 pl-16 border border-gray-200 bg-white text-gray-600 font-bold rounded-lg outline-none" value={newItem.mortgage2MonthlyPayment} readOnly/></div>
+                                </div>
+                            </div>
+                            </div>
+                        )}
+
+                        <div className="flex gap-2">
+                            {editingId && <button onClick={handleCancelEdit} className="flex-1 py-3 rounded-lg text-gray-600 bg-gray-200 hover:bg-gray-300 font-medium">取消</button>}
+                            <button onClick={handleAddItem} className={`flex-1 py-3 rounded-lg text-white font-medium shadow-sm transition-transform active:scale-95 flex items-center justify-center gap-2 ${editingId ? 'bg-yellow-600 hover:bg-yellow-700' : newItem.type === 'asset' ? 'bg-green-600' : newItem.type === 'debt' ? 'bg-orange-600' : newItem.type === 'income' ? 'bg-blue-600' : 'bg-yellow-500'}`}>
+                            {editingId ? <Check size={18}/> : null}
+                            {editingId ? '更新項目' : (isRealEstateInputMode && newItem.mortgageBalance ? '同時新增 房產 & 房貸' : '加入列表')}
+                            </button>
+                        </div>
+                        </div>
+                    </div>
+
+                    {/* 列表顯示 */}
+                    <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                        <div className="flex border-b overflow-x-auto justify-between items-center pr-2">
+                            <div className="flex">
+                            <button onClick={() => setActiveTab('asset')} className={`py-3 px-3 text-sm font-bold whitespace-nowrap border-b-2 transition-colors ${activeTab === 'asset' ? 'text-green-600 border-green-600' : 'text-gray-400 border-transparent hover:text-gray-600'}`}>資產</button>
+                            <button onClick={() => setActiveTab('debt')} className={`py-3 px-3 text-sm font-bold whitespace-nowrap border-b-2 transition-colors ${activeTab === 'debt' ? 'text-orange-600 border-orange-600' : 'text-gray-400 border-transparent hover:text-gray-600'}`}>負債</button>
+                            <button onClick={() => setActiveTab('income')} className={`py-3 px-3 text-sm font-bold whitespace-nowrap border-b-2 transition-colors ${activeTab === 'income' ? 'text-blue-600 border-blue-600' : 'text-gray-400 border-transparent hover:text-gray-600'}`}>收入</button>
+                            <button onClick={() => setActiveTab('expense')} className={`py-3 px-3 text-sm font-bold whitespace-nowrap border-b-2 transition-colors ${activeTab === 'expense' ? 'text-yellow-600 border-yellow-600' : 'text-gray-400 border-transparent hover:text-gray-600'}`}>支出</button>
+                            </div>
+                            <button onClick={() => setIsListExpanded(!isListExpanded)} className="text-gray-400 hover:text-gray-600 p-1">
+                            {isListExpanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
+                            </button>
+                        </div>
+
+                        {isListExpanded && (
+                        <div className="p-4 max-h-[500px] overflow-y-auto bg-gray-50/50">
+                            {activeTab === 'asset' && assets.map(item => (
+                            <div key={item.id} className={`bg-white p-3 rounded-lg border shadow-sm flex justify-between items-center relative overflow-hidden group mb-2 ${editingId === item.id ? 'border-yellow-400 ring-2 ring-yellow-100' : 'border-gray-200'}`}>
+                                <div className={`absolute left-0 top-0 bottom-0 w-1 ${item.type === 'cash' ? 'bg-green-500' : item.type === 'real_estate' ? 'bg-blue-500' : 'bg-purple-500'}`}></div>
+                                <div className="flex items-center gap-3 pl-2">
+                                    <div className={`p-2 rounded-full ${item.type === 'cash' ? 'bg-green-100' : item.type === 'real_estate' ? 'bg-blue-100' : 'bg-purple-100'}`}>{getAssetIcon(item.type)}</div>
+                                    <div>
+                                    <div className="font-bold text-gray-700 flex items-center gap-2">{item.name}<span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 font-normal">{getAssetTypeLabel(item.type)}</span></div>
+                                    <div className="text-sm font-medium text-gray-800">現值: {formatCurrency(item.value)}</div>
+                                    </div>
+                                </div>
+                                <div className="text-right">
+                                    <div className="text-green-600 font-bold text-sm">+{formatCurrency(item.monthlyIncome)}/月</div>
+                                    {item.rate > 0 && <div className="text-xs text-green-600 bg-green-50 px-1 rounded inline-block mt-1">年化 {item.rate}%</div>}
+                                    <div className="flex justify-end mt-1 gap-2">
+                                        {item.type !== 'cash' && <button onClick={() => openSellModal(item)} className="text-gray-300 hover:text-green-600 p-1 flex items-center gap-1 transition-colors" title="變現/售出"><Banknote size={16} /></button>}
+                                        <button onClick={() => handleEdit(item, 'asset')} className="text-gray-300 hover:text-blue-500 p-1"><Edit2 size={16} /></button>
+                                        <button onClick={() => handleDelete(item.id, 'asset')} className="text-gray-300 hover:text-red-500 p-1"><Trash2 size={16} /></button>
+                                    </div>
+                                </div>
+                            </div>
+                            ))}
+                            {activeTab === 'debt' && debts.map(item => (
+                            <div key={item.id} className={`bg-white p-3 rounded-lg border shadow-sm mb-2 ${editingId === item.id ? 'border-yellow-400 ring-2 ring-yellow-100' : 'border-gray-200'}`}>
+                                <div className="flex justify-between items-start">
+                                    <div>
+                                        <div className="font-bold text-gray-700">{item.name}</div>
+                                        <div className="text-xs text-gray-500">欠款: {formatCurrency(item.balance)}</div>
+                                        {item.note && <div className="text-[10px] text-orange-600 mt-1 bg-orange-50 inline-block px-1 rounded">{item.note}</div>}
+                                    </div>
+                                    <div className="text-right">
+                                        <div className="text-orange-600 font-bold">{formatCurrency(item.monthlyPayment)}/月</div>
+                                        <div className="text-xs text-gray-400">利率 {item.rate}%</div>
+                                    </div>
+                                </div>
+                                <div className="flex justify-end mt-2 gap-2">
+                                    <button onClick={() => handleEdit(item, 'debt')} className="text-gray-300 hover:text-blue-500 p-1"><Edit2 size={16} /></button>
+                                    <button onClick={() => handleDelete(item.id, 'debt')} className="text-gray-300 hover:text-red-500"><Trash2 size={16} /></button>
+                                </div>
+                            </div>
+                            ))}
+                            {(activeTab === 'income' || activeTab === 'expense') && (activeTab === 'income' ? incomes : expenses).map(item => (
+                            <div key={item.id} className={`flex justify-between items-center bg-white p-3 rounded-lg border mb-2 ${editingId === item.id ? 'border-yellow-400 ring-2 ring-yellow-100' : 'border-gray-100'}`}>
+                                <span className="font-medium text-gray-700">{item.name}</span>
+                                <div className="flex items-center gap-3">
+                                    <span className="font-bold text-gray-600">{formatCurrency(item.amount)}</span>
+                                    <div className="flex gap-1">
+                                    <button onClick={() => handleEdit(item, activeTab)} className="text-gray-300 hover:text-blue-500 p-1"><Edit2 size={16} /></button>
+                                    <button onClick={() => handleDelete(item.id, activeTab)} className="text-gray-300 hover:text-red-500 p-1"><Trash2 size={16} /></button>
+                                    </div>
+                                </div>
+                            </div>
+                            ))}
+                        </div>
+                        )}
+                    </div>
+                    </div>
+
+                    {/* 右側分析區 */}
+                    <div className="lg:col-span-7 space-y-6">
+                    <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 h-[320px]">
+                        <h4 className="font-bold text-gray-700 mb-2 flex items-center gap-2"><BarChart size={20} className="text-blue-500"/> 現金流結構</h4>
+                        <ResponsiveContainer width="100%" height="90%">
+                        <BarChart data={comparisonData} layout="vertical" barSize={35} margin={{ top: 10, right: 30, left: 40, bottom: 5 }}>
+                            <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                            <XAxis type="number" hide />
+                            <YAxis dataKey="name" type="category" hide />
+                            <ReTooltip formatter={(value) => formatCurrency(value)} />
+                            <Legend />
+                            <Bar dataKey="主動收入" stackId="a" fill="#3B82F6" name="主動收入" radius={[0, 0, 0, 0]} />
+                            <Bar dataKey="被動收入" stackId="a" fill="#10B981" name="被動收入" radius={[0, 4, 4, 0]} />
+                            <Bar dataKey="生活開銷" stackId="b" fill="#F59E0B" name="生活開銷" radius={[0, 0, 0, 0]} />
+                            <Bar dataKey="債務還款" stackId="b" fill="#F97316" name="債務還款" radius={[0, 4, 4, 0]} />
+                        </BarChart>
+                        </ResponsiveContainer>
+                    </div>
+                    </div>
+                </div>
+                </div>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<FamilyFinanceAnalyzer />);
+    </script>
+</body>
+</html>
